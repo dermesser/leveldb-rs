@@ -62,7 +62,8 @@ impl WriteBatch {
 
     /// Clear the contents of a WriteBatch.
     pub fn clear(&mut self) {
-        self.entries.clear()
+        self.entries.clear();
+        self.entries.resize(HEADER_SIZE, 0);
     }
 
     fn byte_size(&self) -> usize {
@@ -153,6 +154,31 @@ impl<'a> Iterator for WriteBatchIter<'a> {
 mod tests {
     use super::*;
     use std::iter::Iterator;
+
+    #[test]
+    fn test_clear_and_reuse_batch() {
+        let mut batch = WriteBatch::new();
+        batch.put(b"old", b"value");
+        batch.set_sequence(42);
+
+        batch.clear();
+        assert_eq!(batch.count(), 0);
+        assert_eq!(batch.sequence(), 0);
+        assert_eq!(batch.iter().count(), 0);
+
+        batch.put(b"new", b"value");
+        batch.delete(b"removed");
+        assert_eq!(batch.count(), 2);
+        assert_eq!(
+            batch.iter().collect::<Vec<_>>(),
+            vec![(&b"new"[..], Some(&b"value"[..])), (&b"removed"[..], None)]
+        );
+
+        let mut db = crate::DB::open("clear-batch", crate::options::for_test()).unwrap();
+        db.write(batch, false).unwrap();
+        assert_eq!(db.get(b"new").unwrap().as_ref(), b"value");
+        assert!(db.get(b"old").is_none());
+    }
 
     #[test]
     fn test_write_batch() {
