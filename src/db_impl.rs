@@ -461,7 +461,7 @@ impl DB {
         {
             let current = self.current();
             let mut current = current.borrow_mut();
-            if let Ok(Some((v, st))) = current.get(lkey.internal_key()) {
+            if let Some((v, st)) = current.get(lkey.internal_key())? {
                 if current.update_stats(st) {
                     do_compaction = true;
                 }
@@ -1549,6 +1549,39 @@ mod tests {
 
         // from table.
         assert_eq!(b"val2", db.get(b"cab").unwrap().as_ref());
+    }
+
+    #[test]
+    fn test_db_impl_get_at_reports_missing_table() {
+        let mut db = DB::open("missing-table", options::for_test()).unwrap();
+        db.put(b"key", b"value").unwrap();
+        let snapshot = db.get_snapshot();
+
+        let mut imm = MemTable::new(db.opt.cmp.clone());
+        mem::swap(&mut imm, &mut db.mem);
+        db.imm = Some(imm);
+        db.compact_memtable().unwrap();
+
+        let current = db.current();
+        let file_num = current
+            .borrow()
+            .files
+            .iter()
+            .flatten()
+            .next()
+            .unwrap()
+            .borrow()
+            .num;
+        db.cache.borrow_mut().evict(file_num).unwrap();
+        db.opt
+            .env
+            .delete(&table_file_name(&db.path, file_num))
+            .unwrap();
+
+        assert_eq!(
+            db.get_at(&snapshot, b"key").unwrap_err().code,
+            StatusCode::NotFound
+        );
     }
 
     #[test]
